@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Crypto Price Checker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="color-scheme" content="light dark" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 24 24' fill='none' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M8 12h8M12 8v8'/%3E%3C/svg%3E" />
+  <style>
+    /* Safe area for iOS PWAs */
+    :root { --safe-top: env(safe-area-inset-top); --safe-bottom: env(safe-area-inset-bottom); }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-slate-100 selection:bg-amber-400/30">
+  <main class="container mx-auto px-4 py-10">
+    <section class="max-w-xl mx-auto">
+      <header class="text-center mb-8">
+        <h1 class="text-3xl font-bold tracking-tight">Crypto Price Checker</h1>
+        <p class="text-slate-300 mt-2">Secure client → server function → Coinranking flow. Your API key never touches the browser.</p>
+      </header>
+
+      <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl shadow-xl backdrop-blur">
+        <div class="p-5 sm:p-6">
+          <form id="priceForm" class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
+            <label class="sr-only" for="token">Token</label>
+            <select id="token" name="token" class="w-full rounded-xl bg-slate-900/60 text-slate-100 border border-slate-700 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-amber-400/60">
+              <option value="" selected disabled>Select a token</option>
+              <option value="BTC">BTC</option>
+              <option value="ETH">ETH</option>
+              <option value="DOGE">DOGE</option>
+              <option value="SOL">SOL</option>
+            </select>
+
+            <button id="fetchBtn" type="submit" class="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 text-slate-900 font-semibold px-5 py-3 hover:bg-amber-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-400 focus-visible:ring-offset-slate-800 transition">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10.011 10.011 0 0 0 12 2Zm1 15h-2v-2h2Zm0-4h-2V7h2Z"/></svg>
+              Get price
+            </button>
+          </form>
+
+          <div id="resultCard" class="mt-5 hidden">
+            <div class="rounded-xl border border-slate-700 p-4 bg-slate-900/50">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <div id="tokenBadge" class="px-2.5 py-1 rounded-lg text-sm font-semibold bg-slate-700/70 text-slate-100">—</div>
+                  <div>
+                    <p class="text-sm text-slate-400">Current price (USD)</p>
+                    <p id="priceValue" class="text-2xl font-bold mt-0.5">—</p>
+                  </div>
+                </div>
+                <div class="text-right">
+                  <p id="statusText" class="text-xs text-slate-400">Idle</p>
+                  <p id="timeText" class="text-xs text-slate-500">—</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p id="errorText" class="mt-4 text-sm text-rose-300 hidden"></p>
+
+          <details class="mt-6 open:shadow-none">
+            <summary class="cursor-pointer text-slate-300 hover:text-slate-100">How this is secure</summary>
+            <ul class="mt-3 list-disc list-inside text-sm text-slate-300 space-y-1">
+              <li>The browser calls a relative path <code class="px-1 py-0.5 rounded bg-slate-900/70 border border-slate-700">/api/crpt</code>.</li>
+              <li>The Vercel Function adds the secret header <span class="font-semibold">x-access-token</span> server-side.</li>
+              <li>Your Coinranking API key is stored in Vercel as <code>CRYPTO_API_KEY</code> and is never shipped to the client.</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+
+      <footer class="mt-8 text-center text-xs text-slate-400">
+        Built for Same‑Origin Vercel deployments. No CORS headers needed.
+      </footer>
+    </section>
+  </main>
+
+  <script>
+    // IMPORTANT: Frontend must never know the API key.
+    const BACKEND_ENDPOINT = '/api/crpt';
+
+    const $ = (s, r = document) => r.querySelector(s);
+    const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+    const els = {
+      form: $('#priceForm'),
+      select: $('#token'),
+      fetchBtn: $('#fetchBtn'),
+      result: $('#resultCard'),
+      badge: $('#tokenBadge'),
+      price: $('#priceValue'),
+      status: $('#statusText'),
+      time: $('#timeText'),
+      error: $('#errorText'),
+    };
+
+    function setLoading(isLoading) {
+      els.fetchBtn.disabled = isLoading;
+      els.fetchBtn.classList.toggle('opacity-60', isLoading);
+      els.fetchBtn.classList.toggle('cursor-not-allowed', isLoading);
+      els.status.textContent = isLoading ? 'Fetching…' : 'Ready';
+    }
+
+    function formatUsd(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return '—';
+      return n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
+    }
+
+    async function fetchPrice(symbol) {
+      setLoading(true);
+      els.error.classList.add('hidden');
+      try {
+        const res = await fetch(BACKEND_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tokenSymbol: symbol })
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.error || `Request failed with ${res.status}`);
+        }
+
+        const data = await res.json();
+        els.result.classList.remove('hidden');
+        els.badge.textContent = symbol;
+        els.price.textContent = formatUsd(data.price);
+        const now = new Date();
+        els.time.textContent = `Updated ${now.toLocaleString()}`;
+        els.status.textContent = 'Success';
+      } catch (e) {
+        els.result.classList.remove('hidden');
+        els.status.textContent = 'Error';
+        els.price.textContent = '—';
+        els.time.textContent = '—';
+        els.error.textContent = e.message || 'Unexpected error';
+        els.error.classList.remove('hidden');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    els.form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const symbol = els.select.value;
+      if (!symbol) {
+        els.error.textContent = 'Please select a token.';
+        els.error.classList.remove('hidden');
+        return;
+      }
+      fetchPrice(symbol);
+    });
+
+    // Keyboard convenience: press Enter on select triggers submit on some browsers already,
+    // but we ensure it works consistently.
+    els.select.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        els.form.requestSubmit();
+      }
+    });
+  </script>
+</body>
+</html>
